@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,19 +16,22 @@ import (
 )
 
 const (
-	cpu        = "Device/DeviceInfo/ProcessStatus/CPUUsage"
-	total      = "Device/DeviceInfo/MemoryStatus/Total"
-	free       = "Device/DeviceInfo/MemoryStatus/Free"
-	uptime     = "Device/DeviceInfo/UpTime"
-	model      = "Device/DeviceInfo/ModelName"
-	hardware   = "Device/DeviceInfo/HardwareVersion"
-	firmware   = "Device/DeviceInfo/SoftwareVersion"
-	status     = "Device/Docsis/CableModem/Status"
-	downstream = "Device/Docsis/CableModem/Downstreams"
-	upstream   = "Device/Docsis/CableModem/Upstreams"
+	cpu                = "Device/DeviceInfo/ProcessStatus/CPUUsage"
+	total              = "Device/DeviceInfo/MemoryStatus/Total"
+	free               = "Device/DeviceInfo/MemoryStatus/Free"
+	uptime             = "Device/DeviceInfo/UpTime"
+	model              = "Device/DeviceInfo/ModelName"
+	hardware           = "Device/DeviceInfo/HardwareVersion"
+	firmware           = "Device/DeviceInfo/SoftwareVersion"
+	status             = "Device/Docsis/CableModem/Status"
+	downstream         = "Device/Docsis/CableModem/Downstreams"
+	upstream           = "Device/Docsis/CableModem/Upstreams"
+	ethernetInterfaces = "Device/Ethernet/Interfaces"
+	wifiRadios         = "Device/WiFi/Radios"
+	docsisInterfaces   = "Device/Docsis/Interfaces"
 )
 
-var paths = []string{cpu, total, free, uptime, model, hardware, firmware, status, downstream, upstream}
+var paths = []string{cpu, total, free, uptime, model, hardware, firmware, status, downstream, upstream, ethernetInterfaces, wifiRadios, docsisInterfaces}
 
 type Reader interface {
 	Read(context.Context, []string) (map[string]json.RawMessage, map[string]error, error)
@@ -60,6 +64,9 @@ func New(client Reader, log *slog.Logger) *Exporter {
 	add("uptime_seconds", "Time since last router reboot in seconds.")
 	add("device_info", "Device information.", "model", "hardware_version", "firmware_version")
 	add("docsis_operational", "Whether DOCSIS modem status is OPERATIONAL.")
+	add("interface_up", "Whether the router interface reports UP.", "type", "interface")
+	add("interface_receive_bytes_total", "Bytes received by the router interface.", "type", "interface")
+	add("interface_transmit_bytes_total", "Bytes transmitted by the router interface.", "type", "interface")
 	add("docsis_channel_locked", "Whether the DOCSIS channel is locked.", "direction", "channel")
 	add("docsis_channel_frequency_hertz", "DOCSIS channel frequency in hertz.", "direction", "channel")
 	add("docsis_channel_power_raw", "Power as reported by firmware; units and scaling may vary by modulation.", "direction", "channel")
@@ -113,6 +120,28 @@ type channel struct {
 	Uncorrectable *float64 `json:"UncorrectableCodewords"`
 }
 
+type networkInterface struct {
+	Alias  string `json:"Alias"`
+	Role   string `json:"Role"`
+	Status string `json:"Status"`
+	Stats  struct {
+		Received json.RawMessage `json:"BytesReceived"`
+		Sent     json.RawMessage `json:"BytesSent"`
+	} `json:"Stats"`
+}
+
+func counter(v json.RawMessage) (float64, bool) {
+	if n, ok := number(v); ok {
+		return n, math.Trunc(n) == n
+	}
+	var s string
+	if json.Unmarshal(v, &s) != nil {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(s, 10, 64)
+	return float64(n), err == nil
+}
+
 func (e *Exporter) Poll(ctx context.Context) {
 	start := time.Now()
 	values, failures, err := e.client.Read(ctx, paths)
@@ -154,6 +183,44 @@ func (e *Exporter) Poll(ctx context.Context) {
 					v = 1
 				}
 				add("docsis_operational", prometheus.GaugeValue, v)
+			}
+			for _, group := range []struct{ path, kind string }{
+				{ethernetInterfaces, "lan"}, {wifiRadios, "wifi"}, {docsisInterfaces, "wan"},
+			} {
+				var interfaces []networkInterface
+				if json.Unmarshal(values[group.path], &interfaces) != nil {
+					continue
+				}
+				seen := map[string]bool{}
+				for _, iface := range interfaces {
+					if iface.Alias == "" || seen[iface.Alias] {
+						continue
+					}
+					if group.kind == "lan" {
+						port, err := strconv.Atoi(strings.TrimPrefix(iface.Alias, "PHY"))
+						if !strings.HasPrefix(iface.Alias, "PHY") || err != nil || port <= 0 || iface.Role != "LAN" {
+							continue
+						}
+					}
+					if group.kind == "wan" && iface.Role != "EROUTER" {
+						continue
+					}
+					seen[iface.Alias] = true
+					switch iface.Status {
+					case "UP":
+						add("interface_up", prometheus.GaugeValue, 1, group.kind, iface.Alias)
+					case "DOWN", "DORMANT", "LOWERLAYERDOWN", "DISABLED", "ERROR", "NOTPRESENT":
+						add("interface_up", prometheus.GaugeValue, 0, group.kind, iface.Alias)
+					}
+					for name, value := range map[string]json.RawMessage{
+						"interface_receive_bytes_total":  iface.Stats.Received,
+						"interface_transmit_bytes_total": iface.Stats.Sent,
+					} {
+						if n, ok := counter(value); ok {
+							add(name, prometheus.CounterValue, n, group.kind, iface.Alias)
+						}
+					}
+				}
 			}
 			for _, direction := range []string{"downstream", "upstream"} {
 				path := downstream

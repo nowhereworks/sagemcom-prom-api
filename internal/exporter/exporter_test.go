@@ -66,3 +66,54 @@ func TestInvalidMemory(t *testing.T) {
 		t.Fatal("invalid memory accepted")
 	}
 }
+
+func TestInterfaceMetrics(t *testing.T) {
+	f := &fakeReader{values: map[string]json.RawMessage{
+		cpu: raw("0"), total: raw("10"), free: raw("5"), uptime: raw("1"),
+		ethernetInterfaces: raw(`[{"Alias":"PHY1","Role":"LAN","Status":"DORMANT","Stats":{"BytesReceived":"123","BytesSent":456}},{"Alias":"PRIVBR0","Role":"LAN","Status":"UP"},{"Alias":"PHY1","Role":"LAN","Status":"UP"}]`),
+		wifiRadios:         raw(`[{"Alias":"RADIO2G4","Status":"UP","Stats":{"BytesReceived":"invalid","BytesSent":"900"}},{"Alias":"RADIO5G","Status":"UNKNOWN"}]`),
+		docsisInterfaces:   raw(`[{"Alias":"EROUTER","Role":"EROUTER","Status":"UP"},{"Alias":"CM","Role":"CM","Status":"UP"}]`),
+	}}
+	e := New(f, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	e.Poll(context.Background())
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(e)
+	metrics, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]float64{}
+	for _, family := range metrics {
+		for _, m := range family.Metric {
+			labels := map[string]string{}
+			for _, label := range m.Label {
+				labels[label.GetName()] = label.GetValue()
+			}
+			if labels["type"] == "" {
+				continue
+			}
+			key := family.GetName() + "/" + labels["type"] + "/" + labels["interface"]
+			if m.Gauge != nil {
+				got[key] = m.Gauge.GetValue()
+			} else if m.Counter != nil {
+				got[key] = m.Counter.GetValue()
+			}
+		}
+	}
+	want := map[string]float64{
+		"sagemcom_interface_up/lan/PHY1":                        0,
+		"sagemcom_interface_receive_bytes_total/lan/PHY1":       123,
+		"sagemcom_interface_transmit_bytes_total/lan/PHY1":      456,
+		"sagemcom_interface_up/wifi/RADIO2G4":                   1,
+		"sagemcom_interface_transmit_bytes_total/wifi/RADIO2G4": 900,
+		"sagemcom_interface_up/wan/EROUTER":                     1,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("unexpected interface metrics: %v", got)
+	}
+	for k, v := range want {
+		if actual, ok := got[k]; !ok || actual != v {
+			t.Errorf("%s = %v, present=%v; want %v", k, actual, ok, v)
+		}
+	}
+}

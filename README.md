@@ -68,3 +68,23 @@ of required system fields, while `up` is Prometheus's scrape health. When a
 poll fails, router metrics are removed, and `sagemcom_last_success_timestamp_seconds`
 and `sagemcom_collection_errors_total` support troubleshooting. Optional fields
 may be absent independently. No settings, reboots, or backups are performed.
+
+### Network interfaces
+
+`sagemcom_interface_up` reports status for physical LAN ports (`PHY1`, etc.),
+Wi-Fi radios, and the DOCSIS eRouter WAN interface. Receive and transmit byte
+counters are exposed as `sagemcom_interface_receive_bytes_total` and
+`sagemcom_interface_transmit_bytes_total`, labeled by `type` and `interface`.
+IN means received by the router and OUT means transmitted by it. Counters can
+reset, and radio counter freshness and completeness have not been verified.
+Do not sum LAN and Wi-Fi traffic: it can count the same traffic twice.
+
+The tested firmware did not expose byte counters on its DOCSIS WAN interface.
+Bridge/IP counters are not necessarily total WAN traffic, so WAN traffic is
+omitted rather than reported inaccurately. An unknown or unavailable status
+or counter is omitted, not treated as zero.
+
+```promql
+8 * rate(sagemcom_interface_receive_bytes_total{type="lan"}[5m])
+8 * rate(sagemcom_interface_transmit_bytes_total{type="wifi"}[5m])
+```
