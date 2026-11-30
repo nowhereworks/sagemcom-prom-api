@@ -20,6 +20,7 @@ exposes cached metrics for Prometheus and Grafana.
 - `internal/sagemcom/`: authenticated, batched, read-only API client.
 - `internal/exporter/`: periodic polling and Prometheus metrics.
 - `README.md`: configuration, deployment, and metric caveats.
+- `grafana/sagemcom-dashboard.json`: importable Prometheus dashboard.
 - `compose.yaml` and `prometheus.example.yml`: deployment examples.
 
 Run `go run ./cmd/sagemcom-exporter` or `docker compose up -d --build`.

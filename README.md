@@ -19,6 +19,14 @@ runs on another host. For Prometheus in a separate container, use an
 appropriate Docker network and exporter service address; its own `localhost`
 is not the host. See `prometheus.example.yml`.
 
+## Grafana dashboard
+
+Import `grafana/sagemcom-dashboard.json` via **Dashboards → New → Import**,
+select the Prometheus datasource scraping this exporter, and choose the job
+and instance in the dashboard. Set the Prometheus datasource's scrape interval
+to match your actual scrape interval so Grafana's rate queries use an
+appropriate window. Missing optional metrics display as no data.
+
 | Variable | Default |
 | --- | --- |
 | `USERNAME`, `PASSWORD` | Required |
