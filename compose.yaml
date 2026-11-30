@@ -1,0 +1,9 @@
+services:
+  exporter:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      LISTEN_ADDRESS: :9780
+    ports:
+      - "127.0.0.1:9780:9780"
