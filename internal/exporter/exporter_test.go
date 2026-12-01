@@ -67,6 +67,50 @@ func TestInvalidMemory(t *testing.T) {
 	}
 }
 
+func TestDOCSISChannelDetails(t *testing.T) {
+	f := &fakeReader{values: map[string]json.RawMessage{
+		cpu: raw("0"), total: raw("10"), free: raw("5"), uptime: raw("1"),
+		downstream: raw(`[{"ChannelID":1,"BandWidth":6000000,"SymbolRate":5360,"Modulation":"Qam256"},{"ChannelID":2,"BandWidth":0,"SymbolRate":0},{"ChannelID":1,"BandWidth":123}]`),
+		upstream:   raw(`[{"ChannelID":1,"SymbolRate":2560,"Modulation":"atdma"},{"ChannelID":2,"SymbolRate":0,"Modulation":"ofdma"}]`),
+	}}
+	e := New(f, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	e.Poll(context.Background())
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(e)
+	metrics, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]float64{}
+	for _, family := range metrics {
+		for _, m := range family.Metric {
+			labels := map[string]string{}
+			for _, label := range m.Label {
+				labels[label.GetName()] = label.GetValue()
+			}
+			if labels["direction"] != "" && m.Gauge != nil {
+				got[family.GetName()+"/"+labels["direction"]+"/"+labels["channel"]+"/"+labels["modulation"]] = m.Gauge.GetValue()
+			}
+		}
+	}
+	want := map[string]float64{
+		"sagemcom_docsis_channel_bandwidth_raw/downstream/1/":         6000000,
+		"sagemcom_docsis_channel_symbol_rate_raw/downstream/1/":       5360,
+		"sagemcom_docsis_channel_symbol_rate_raw/upstream/1/":         2560,
+		"sagemcom_docsis_channel_modulation_info/downstream/1/Qam256": 1,
+		"sagemcom_docsis_channel_modulation_info/upstream/1/atdma":    1,
+		"sagemcom_docsis_channel_modulation_info/upstream/2/ofdma":    1,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("unexpected channel metrics: %v", got)
+	}
+	for k, v := range want {
+		if actual, ok := got[k]; !ok || actual != v {
+			t.Errorf("%s = %v, present=%v; want %v", k, actual, ok, v)
+		}
+	}
+}
+
 func TestInterfaceMetrics(t *testing.T) {
 	f := &fakeReader{values: map[string]json.RawMessage{
 		cpu: raw("0"), total: raw("10"), free: raw("5"), uptime: raw("1"),

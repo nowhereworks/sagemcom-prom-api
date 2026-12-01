@@ -49,8 +49,13 @@ the router's raw values **assuming KiB**; validate this against the UI. Used
 means total minus free, including memory used for caches. CPU returned zero
 in initial checks, so its freshness remains unverified.
 
-DOCSIS channel metrics include lock status, frequency, raw power, downstream
-SNR and codeword counters. Power is deliberately named `power_raw`: firmware
+DOCSIS channel metrics include lock status, frequency, raw power, bandwidth,
+symbol rate, modulation, downstream SNR and codeword counters. Bandwidth and
+symbol rate are exposed as raw values because their units are unverified;
+missing and zero values are omitted. The firmware's modulation field may not
+describe all OFDMA profiles. The tested router did not expose upstream SNR:
+it is measured at the provider's CMTS, so no upstream SNR is fabricated.
+Power is deliberately named `power_raw`: firmware
 encoding and units may differ across channel types, especially OFDMA. Counters
 may reset on reboot. Examples for Grafana:
 

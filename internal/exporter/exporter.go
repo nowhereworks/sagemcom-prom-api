@@ -70,6 +70,9 @@ func New(client Reader, log *slog.Logger) *Exporter {
 	add("docsis_channel_locked", "Whether the DOCSIS channel is locked.", "direction", "channel")
 	add("docsis_channel_frequency_hertz", "DOCSIS channel frequency in hertz.", "direction", "channel")
 	add("docsis_channel_power_raw", "Power as reported by firmware; units and scaling may vary by modulation.", "direction", "channel")
+	add("docsis_channel_bandwidth_raw", "Channel bandwidth as reported by firmware; units are unverified.", "direction", "channel")
+	add("docsis_channel_symbol_rate_raw", "Channel symbol rate as reported by firmware; units are unverified.", "direction", "channel")
+	add("docsis_channel_modulation_info", "Channel modulation as reported by firmware.", "direction", "channel", "modulation")
 	add("docsis_downstream_snr_decibels", "Downstream channel signal-to-noise ratio in decibels.", "channel")
 	for _, n := range []string{"unerrored", "correctable", "uncorrectable"} {
 		add("docsis_downstream_"+n+"_codewords_total", "Downstream "+n+" codewords reported by the router.", "channel")
@@ -114,6 +117,9 @@ type channel struct {
 	LockStatus    *bool    `json:"LockStatus"`
 	Frequency     *float64 `json:"Frequency"`
 	Power         *float64 `json:"PowerLevel"`
+	Bandwidth     *float64 `json:"BandWidth"`
+	SymbolRate    *float64 `json:"SymbolRate"`
+	Modulation    string   `json:"Modulation"`
 	SNR           *float64 `json:"SNR"`
 	Unerrored     *float64 `json:"UnerroredCodewords"`
 	Correctable   *float64 `json:"CorrectableCodewords"`
@@ -253,6 +259,15 @@ func (e *Exporter) Poll(ctx context.Context) {
 					}
 					if ch.Power != nil {
 						add("docsis_channel_power_raw", prometheus.GaugeValue, *ch.Power, direction, id)
+					}
+					if ch.Bandwidth != nil && *ch.Bandwidth > 0 {
+						add("docsis_channel_bandwidth_raw", prometheus.GaugeValue, *ch.Bandwidth, direction, id)
+					}
+					if ch.SymbolRate != nil && *ch.SymbolRate > 0 {
+						add("docsis_channel_symbol_rate_raw", prometheus.GaugeValue, *ch.SymbolRate, direction, id)
+					}
+					if ch.Modulation != "" {
+						add("docsis_channel_modulation_info", prometheus.GaugeValue, 1, direction, id, ch.Modulation)
 					}
 					if direction == "downstream" {
 						if ch.SNR != nil {
